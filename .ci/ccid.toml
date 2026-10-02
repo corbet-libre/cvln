@@ -1,0 +1,18 @@
+schema = 1
+project = "cvln"
+
+[checks.native]
+kind = "commands"
+commands = [["bash", "ci/native-check.sh"]]
+
+[checks.network]
+kind = "commands"
+commands = [["bash", "ci/crow-network.sh"]]
+
+[checks.republish]
+kind = "commands"
+commands = [["bash", "ci/republish-check.sh"]]
+
+[checks.resolve]
+kind = "commands"
+commands = [["bash", "ci/resolve-check.sh"]]

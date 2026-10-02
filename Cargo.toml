@@ -2,7 +2,7 @@
 name = "cvln"
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 description = "Transport leaf for the Veilid network, the primary P2P backend under the cmsh facade"
 license = "LGPL-3.0-only WITH LGPL-3.0-linking-exception"
 repository = "https://github.com/corbet-foss/cvln"
@@ -12,6 +12,20 @@ include = ["Cargo.toml", "src/**", "README.md", "LICENSE", "LICENSE.md", "LICENS
 
 [lib]
 crate-type = ["rlib"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+veilid-core = { git = "https://gitlab.com/veilid/veilid.git", branch = "main", default-features = false, features = ["rt-tokio", "enable-crypto-vld0", "app-lifecycle"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+parking_lot = "0.12"
+flume = { version = "0.12", default-features = false, features = ["async"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# Read-only diagnostics of throwaway encrypted values in the public-API regression.
+# Production does not enable the text debug API.
+veilid-core = { git = "https://gitlab.com/veilid/veilid.git", branch = "main", default-features = false, features = ["debug-api"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "io-std", "fs"] }
+serde_json = "1"
+tempfile = "3"
 
 [lints.rust]
 unsafe_code = "forbid"

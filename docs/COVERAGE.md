@@ -5,16 +5,20 @@ the existing native and wasm checks. Nightly Rust is used only for LLVM branch
 instrumentation, which currently requires it. Both jobs use the same resolved
 Cargo.lock snapshot; all build and test commands after resolution use --locked.
 
-The coverage job executes real tests with cargo-llvm-cov and retains the raw JSON
-even when the gate fails. The checker compares integer covered/total counts for
-both metrics; rounded percentages cannot pass. An empty report cannot pass.
-The report excludes integration-test harness files under tests/, not production
-code. No production source exclusions are currently approved.
+The native-network job instruments the native tests and real container participant
+with cargo-llvm-cov's external-test environment. Containers write profiles to the
+same job-owned profile directory. The following coverage job checks those reports;
+it does not rerun the network. Raw JSON, LCOV and annotated text are retained even
+when the coverage gate fails. The checker compares emitted integer counters;
+rounded percentages and an empty report cannot pass. Upstream's default exclusions
+remove tests/examples and dependencies; every cvln production source remains in
+the denominator. No production source exclusions are currently approved.
 
 A failing gate is missing evidence, not permission to lower the threshold or
 change domain behavior. Add meaningful failure and round-trip tests. Document
 any genuinely unreachable defensive branch precisely before excluding it. Native
-coverage does not establish browser execution; keep the actual wasm vectors.
+coverage does not establish browser execution. HTTPS transport is refused, and
+its Wasm build check is not a claim of browser message interoperability.
 
 First-party dependencies follow main. Their resolved full revisions remain in
 Cargo.lock, with exactly one source per first-party crate. Dependabot maintains
