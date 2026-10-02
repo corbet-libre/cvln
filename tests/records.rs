@@ -41,33 +41,19 @@ async fn same_runtime_owner_republication_preserves_original_semantics() {
         node.record_backend(NonZeroUsize::new(2).unwrap()),
         Err(Error::Invalid)
     ));
-    let raw = node.records().unwrap();
     let schema = DHTSchema::dflt(1).unwrap();
-    let descriptor = raw
-        .create_dht_record(CRYPTO_KIND_VLD0, schema.clone(), None)
-        .await
-        .unwrap();
-    let key = descriptor.key();
-    let owner = descriptor.owner_keypair().unwrap();
-    assert!(
-        raw.set_dht_value(
-            key.clone(),
-            0,
-            b"original".to_vec(),
-            Some(SetDHTValueOptions {
-                min_seqnum: Some(7.into()),
-                ..Default::default()
-            })
-        )
-        .await
-        .unwrap()
-        .is_none()
-    );
-    raw.close_dht_record(key.clone()).await.unwrap();
+    let owner = Crypto::generate_keypair(CRYPTO_KIND_VLD0).unwrap();
+    let read_secret = BareSharedSecret::new(&[42; 32]); // Public fixture material.
     let record = records
-        .initialize(RecordInitializer::writer(key.clone(), owner.clone()))
+        .initialize(RecordInitializer::owner(
+            schema.clone(),
+            owner.clone(),
+            SharedSecret::new(CRYPTO_KIND_VLD0, read_secret.clone()),
+        ))
         .await
         .unwrap();
+    // The fixture retains its own capability; the record port reveals no secret.
+    let key = RecordKey::from_opaque(record.key(), Some(read_secret));
     assert!(record.key() == key.opaque());
     assert!(record.schema() == &schema);
     assert!(record.owner() == owner.key());
@@ -171,6 +157,15 @@ async fn same_runtime_owner_republication_preserves_original_semantics() {
         Err(Error::Invalid)
     ));
     let record = records.owner(key, schema, owner).await.unwrap();
+    // Even cancellation during a real attachment attempt permanently ends local
+    // staging. Offline transaction failure must not fall back to check-then-set.
+    let attempted = tokio::time::timeout(Duration::from_millis(1), node.attach()).await;
+    assert!(!matches!(attempted, Ok(Ok(()))));
+    assert!(record.republish(0, 8, b"newer").await.is_err());
+    assert!(record.republish(0, 9, b"must not queue").await.is_err());
+    let retained = record.get(0, false).await.unwrap().unwrap();
+    assert_eq!(u32::from(retained.seq()), 8);
+    assert_eq!(retained.data(), b"newer");
     node.shutdown().await;
     assert!(record.changes().lost);
     assert!(matches!(record.get(0, false).await, Err(Error::Closed)));

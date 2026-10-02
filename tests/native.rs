@@ -1,6 +1,6 @@
 //! Real local core lifecycle, durable native records and fail-closed capabilities.
 #![cfg(not(target_arch = "wasm32"))]
-use cvln::{Error, Limits, Node, core::*};
+use cvln::{Error, Limits, Node, Publication, RecordInitializer, core::*};
 use std::{num::NonZeroUsize, time::Duration};
 
 fn limits() -> Limits {
@@ -73,35 +73,35 @@ async fn actual_core_local_lifecycle_storage_and_refusals() {
     assert!(messages.listen().await.is_err());
     node.lifecycle(VeilidAppLifecycleState::Background).unwrap();
     node.lifecycle(VeilidAppLifecycleState::Active).unwrap();
-    let records = node.records().unwrap();
-    assert!(matches!(records.safety(), SafetySelection::Safe(_)));
+    let records = node.record_backend(NonZeroUsize::new(1).unwrap()).unwrap();
+    let read_secret = BareSharedSecret::new(&[19; 32]); // Public fixture material.
     let record = records
-        .create_dht_record(CRYPTO_KIND_VLD0, DHTSchema::dflt(1).unwrap(), None)
+        .initialize(RecordInitializer::owner(
+            DHTSchema::dflt(1).unwrap(),
+            Crypto::generate_keypair(CRYPTO_KIND_VLD0).unwrap(),
+            SharedSecret::new(CRYPTO_KIND_VLD0, read_secret.clone()),
+        ))
         .await
         .unwrap();
-    let key = record.key();
+    let key = RecordKey::from_opaque(record.key(), Some(read_secret));
+    assert!(matches!(
+        record
+            .republish(0, 0, b"opaque padded test bytes")
+            .await
+            .unwrap(),
+        Publication::Queued
+    ));
+    let value = record.get(0, false).await.unwrap().unwrap();
+    assert_eq!(value.data(), b"opaque padded test bytes");
+    assert!(!record.flush().await.unwrap());
+    record.close().await.unwrap();
+    node.shutdown().await;
     assert!(
         records
-            .set_dht_value(key.clone(), 0, b"opaque padded test bytes".to_vec(), None)
+            .initialize(RecordInitializer::reader(key.clone()))
             .await
-            .unwrap()
-            .is_none()
+            .is_err()
     );
-    let value = records
-        .get_dht_value(key.clone(), 0, false)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(value.data(), b"opaque padded test bytes");
-    assert!(
-        !records
-            .flush_dht_record(key.clone(), Some(Duration::from_millis(5)))
-            .await
-            .unwrap()
-    );
-    records.close_dht_record(key.clone()).await.unwrap();
-    node.shutdown().await;
-    assert!(records.get_dht_value(key.clone(), 0, false).await.is_err());
     // Shutdown is a real core event; no fabricated update source.
     let mut shutdown = false;
     while let Ok(update) = updates.try_recv() {
@@ -109,20 +109,15 @@ async fn actual_core_local_lifecycle_storage_and_refusals() {
     }
     assert!(shutdown);
     let reopened = Node::start(c.clone(), limits()).await.unwrap();
-    let records = reopened.records().unwrap();
-    let _ = records
-        .open_dht_record(key.clone(), None, None)
+    let records = reopened
+        .record_backend(NonZeroUsize::new(1).unwrap())
+        .unwrap();
+    let record = records
+        .initialize(RecordInitializer::reader(key))
         .await
         .unwrap();
-    assert_eq!(
-        records
-            .get_dht_value(key.clone(), 0, false)
-            .await
-            .unwrap()
-            .unwrap(),
-        value
-    );
-    records.close_dht_record(key).await.unwrap();
+    assert_eq!(record.get(0, false).await.unwrap().unwrap(), value);
+    record.close().await.unwrap();
     // Drop must also release the actual upstream runtime before starting again.
     drop(reopened);
     let next = tokio::time::timeout(Duration::from_secs(20), async {

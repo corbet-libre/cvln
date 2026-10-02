@@ -3,7 +3,7 @@
 use crate::{Error, Update, core::*};
 use parking_lot::Mutex;
 use std::{collections::HashSet, num::NonZeroUsize, sync::Arc, time::Duration};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
+use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore, broadcast};
 
 struct Shared {
     context: RoutingContext,
@@ -12,6 +12,7 @@ struct Shared {
     opened: Mutex<HashSet<OpaqueRecordKey>>,
     deadline: Duration,
     runtime: tokio::runtime::Handle,
+    startup: Arc<RwLock<bool>>,
 }
 
 /// Bounded record capability factory sharing the node's sole core instance.
@@ -63,7 +64,7 @@ pub struct Record {
     schema: DHTSchema,
     owner: PublicKey,
     writer: Option<PublicKey>,
-    operations: tokio::sync::Mutex<()>,
+    operations: Arc<tokio::sync::Mutex<()>>,
     updates: Mutex<broadcast::Receiver<Update>>,
 }
 
@@ -71,13 +72,16 @@ struct Lease {
     shared: Arc<Shared>,
     key: RecordKey,
     permit: Option<OwnedSemaphorePermit>,
+    operations: Arc<tokio::sync::Mutex<()>>,
 }
 impl Drop for Lease {
     fn drop(&mut self) {
         if let Some(permit) = self.permit.take() {
             let shared = self.shared.clone();
             let key = self.key.clone();
+            let operations = self.operations.clone();
             self.shared.runtime.spawn(async move {
+                let _operation = operations.lock_owned().await;
                 let _ = shared.context.close_dht_record(key.clone()).await;
                 shared.opened.lock().remove(&key.opaque());
                 drop(permit);
@@ -110,6 +114,7 @@ impl Records {
         updates: broadcast::Sender<Update>,
         maximum: NonZeroUsize,
         deadline: Duration,
+        startup: Arc<RwLock<bool>>,
     ) -> Result<Self, Error> {
         if maximum.get() > Semaphore::MAX_PERMITS {
             return Err(Error::Invalid);
@@ -121,6 +126,7 @@ impl Records {
             opened: Mutex::default(),
             deadline,
             runtime: tokio::runtime::Handle::current(),
+            startup,
         })))
     }
 
@@ -194,7 +200,9 @@ impl Records {
                 if !shared.opened.lock().insert(key.opaque()) {
                     return Err(Error::Invalid);
                 }
+                let operations = Arc::new(tokio::sync::Mutex::new(()));
                 let lease = Lease {
+                    operations: operations.clone(),
                     shared: shared.clone(),
                     key: key.clone(),
                     permit: Some(permit),
@@ -235,7 +243,7 @@ impl Records {
                     schema: descriptor.schema(),
                     owner: descriptor.owner(),
                     writer: writer.as_ref().map(KeyPair::key),
-                    operations: tokio::sync::Mutex::new(()),
+                    operations,
                     updates: Mutex::new(shared.updates.subscribe()),
                     lease: Some(lease),
                 })
@@ -284,7 +292,9 @@ impl Record {
     }
 
     /// Republish this writer's own plaintext at its prior sequence. Fresh encryption
-    /// is upstream's job. A conflicting local value is returned without overwriting.
+    /// is upstream's job. Before first attach, staging is serialized with attach.
+    /// After any attach attempt, only the original atomic online transaction is used.
+    /// A conflicting value is returned before commit, without overwriting.
     /// Callers must reconcile uncertain failures; this method never retries a write.
     pub async fn republish(
         &self,
@@ -295,64 +305,32 @@ impl Record {
         if data.len() > ValueData::MAX_LEN || sequence == u32::MAX {
             return Err(Error::Invalid);
         }
-        let writer = self.writer.as_ref().ok_or(Error::Unsupported)?;
+        let writer = self.writer.clone().ok_or(Error::Unsupported)?;
         let lease = self.lease();
-        let _operation = tokio::time::timeout(lease.shared.deadline, self.operations.lock())
-            .await
-            .map_err(|_| Error::Timeout)?;
-        let current = tokio::time::timeout(
-            lease.shared.deadline,
-            lease
-                .shared
-                .context
-                .get_dht_value(lease.key.clone(), subkey, false),
-        )
-        .await
-        .map_err(|_| Error::Timeout)?;
-        match current {
-            Ok(Some(current)) if u32::from(current.seq()) >= sequence => {
-                if u32::from(current.seq()) != sequence
-                    || current.data() != data
-                    || current.ref_writer() != writer
-                {
-                    return Ok(Publication::Conflict(current));
-                }
-                return self.flushed().await;
+        let shared = lease.shared.clone();
+        let key = lease.key.clone();
+        let operations = self.operations.clone();
+        let data = data.to_vec();
+        let deadline = shared.deadline;
+        // Cancellation drops only the waiting handle. Actual mutation keeps its
+        // record/startup leases, preventing attach or close from racing past it.
+        let task = shared.runtime.clone().spawn(async move {
+            let _operation = tokio::time::timeout(deadline, operations.lock_owned())
+                .await
+                .map_err(|_| Error::Timeout)?;
+            let startup = tokio::time::timeout(deadline, shared.startup.clone().read_owned())
+                .await
+                .map_err(|_| Error::Timeout)?;
+            if !*startup {
+                return stage_before_attach(&shared, key, subkey, sequence, data, writer).await;
             }
-            Ok(_) | Err(VeilidAPIError::TryAgain { .. }) => {}
-            Err(error) => return Err(error.into()),
-        }
-        let options = Some(SetDHTValueOptions {
-            min_seqnum: Some(sequence.into()),
-            ..Default::default()
+            drop(startup);
+            transact_republication(&shared, key, subkey, sequence, data, writer).await
         });
-        if let Some(current) = super::native::bounded(
-            lease.shared.deadline,
-            lease
-                .shared
-                .context
-                .set_dht_value(lease.key.clone(), subkey, data.to_vec(), options),
-        )
-        .await?
-        {
-            return Ok(Publication::Conflict(current));
-        }
-        let current = self.get(subkey, false).await?.ok_or(Error::Unavailable)?;
-        if u32::from(current.seq()) != sequence
-            || current.ref_writer() != writer
-            || current.data() != data
-        {
-            return Ok(Publication::Conflict(current));
-        }
-        self.flushed().await
-    }
-
-    async fn flushed(&self) -> Result<Publication, Error> {
-        Ok(if self.flush().await? {
-            Publication::Replicated
-        } else {
-            Publication::Queued
-        })
+        tokio::time::timeout(deadline, task)
+            .await
+            .map_err(|_| Error::Timeout)?
+            .map_err(|_| Error::Closed)?
     }
 
     /// Delegate queue reconciliation to native core; no second offline queue.
@@ -396,7 +374,7 @@ impl Record {
         // A lagged receiver exits immediately; check once when empty for closure.
         for _ in 0..receiver.len().max(1) {
             match receiver.try_recv() {
-                Ok(Update::ValueChange(change)) if change.key.opaque() == self.key() => {
+                Ok(Update::ValueChange(change)) if change.key == self.key() => {
                     lost |= change.subkeys.is_empty() || change.count == 0;
                     ranges = ranges.union(&change.subkeys);
                 }
@@ -427,6 +405,7 @@ impl Record {
         let runtime = lease.shared.runtime.clone();
         runtime
             .spawn(async move {
+                let _operation = lease.operations.clone().lock_owned().await;
                 let result = lease
                     .shared
                     .context
@@ -438,5 +417,131 @@ impl Record {
             })
             .await
             .map_err(|_| Error::Unavailable)?
+    }
+}
+
+fn conflict(current: &ValueData, sequence: u32, data: &[u8], writer: &PublicKey) -> bool {
+    u32::from(current.seq()) != sequence || current.data() != data || current.ref_writer() != writer
+}
+
+// This path is possible only before the sole core has EVER begun attachment.
+// Its read gate prevents Node::attach from starting until the actual set finishes.
+async fn stage_before_attach(
+    shared: &Shared,
+    key: RecordKey,
+    subkey: u32,
+    sequence: u32,
+    data: Vec<u8>,
+    writer: PublicKey,
+) -> Result<Publication, Error> {
+    let current = tokio::time::timeout(
+        shared.deadline,
+        shared.context.get_dht_value(key.clone(), subkey, false),
+    )
+    .await
+    .map_err(|_| Error::Timeout)?;
+    match current {
+        Ok(Some(current)) if u32::from(current.seq()) >= sequence => {
+            return Ok(if conflict(&current, sequence, &data, &writer) {
+                Publication::Conflict(current)
+            } else {
+                Publication::Queued
+            });
+        }
+        Ok(_) | Err(VeilidAPIError::TryAgain { .. }) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let options = Some(SetDHTValueOptions {
+        min_seqnum: Some(sequence.into()),
+        ..Default::default()
+    });
+    if let Some(current) = super::native::bounded(
+        shared.deadline,
+        shared
+            .context
+            .set_dht_value(key.clone(), subkey, data.clone(), options),
+    )
+    .await?
+    {
+        return Ok(Publication::Conflict(current));
+    }
+    let current = super::native::bounded(
+        shared.deadline,
+        shared.context.get_dht_value(key, subkey, false),
+    )
+    .await?
+    .ok_or(Error::Unavailable)?;
+    if conflict(&current, sequence, &data, &writer) {
+        return Err(Error::Unavailable);
+    }
+    Ok(Publication::Queued)
+}
+
+async fn transact_republication(
+    shared: &Shared,
+    key: RecordKey,
+    subkey: u32,
+    sequence: u32,
+    data: Vec<u8>,
+    writer: PublicKey,
+) -> Result<Publication, Error> {
+    let transaction = super::native::bounded(
+        shared.deadline,
+        shared
+            .context
+            .api()
+            .transact_dht_records(vec![key.clone()], None),
+    )
+    .await?;
+    // A mismatched value discovered at any point before commit is rolled back.
+    // The maintained transaction uses its begin/current snapshot for sequence assignment.
+    let prepared = async {
+        if let Some(current) =
+            super::native::bounded(shared.deadline, transaction.get(key.clone(), subkey)).await?
+            && u32::from(current.seq()) >= sequence
+        {
+            return Ok(Some(if conflict(&current, sequence, &data, &writer) {
+                Publication::Conflict(current)
+            } else {
+                Publication::Replicated
+            }));
+        }
+        let options = Some(DHTTransactionSetValueOptions {
+            min_seqnum: Some(sequence.into()),
+            ..Default::default()
+        });
+        if let Some(current) = super::native::bounded(
+            shared.deadline,
+            transaction.set(key.clone(), subkey, data.clone(), options),
+        )
+        .await?
+        {
+            return Ok(Some(Publication::Conflict(current)));
+        }
+        let current = super::native::bounded(shared.deadline, transaction.get(key, subkey))
+            .await?
+            .ok_or(Error::Unavailable)?;
+        if conflict(&current, sequence, &data, &writer) {
+            return Ok(Some(Publication::Conflict(current)));
+        }
+        Ok::<_, Error>(None)
+    }
+    .await;
+    match prepared {
+        Ok(None) => {
+            // Commit consumes core's transaction handle. Let the detached operation
+            // finish even after the caller deadline; dropping commit mid-flight
+            // would lose its cleanup handle and could race a later record close.
+            transaction.commit().await.map_err(Error::from)?;
+            Ok(Publication::Replicated)
+        }
+        Ok(Some(outcome)) => {
+            transaction.rollback().await.map_err(Error::from)?;
+            Ok(outcome)
+        }
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            Err(error)
+        }
     }
 }

@@ -23,7 +23,7 @@ pub fn signed_record_import() -> Result<(), Error> {
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{Incoming, Limits, Listener, Messages, Node, Reply, Update};
+pub use native::{Incoming, Limits, Listener, Messages, Node, RecordHint, Reply, Update};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod records;

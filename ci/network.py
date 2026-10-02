@@ -21,7 +21,8 @@ PEERS = []
 REPORT = {'private_messages': False, 'calls': False, 'watch': False,
           'owner_restart': False, 'owner_rehydration': False,
           'fresh_device': False, 'bootstrap_dht_disabled': False,
-          'owner_semantic_switch': False,
+          'owner_semantic_switch': False, 'public_watch_metadata_only': False,
+          'competing_republication': False,
           'passkey_restore': 'not tested: requires Vault/Keys composition'}
 
 
@@ -179,7 +180,7 @@ try:
     assert b.command('receive', name='first') == {'error': True}
     b.ok('close', name='first')
     retry(lambda: b.command('listen', name='renewed'))
-    record = a.ok('create')
+    record = a.ok('create', read_secret=list(secrets.token_bytes(32)))
     payload = list(secrets.token_bytes(1024))
     assert a.ok('set', sequence=7, payload=payload) in ('queued', 'replicated')
     assert a.ok('flush', key=record['key']) is True
@@ -192,6 +193,12 @@ try:
     assert a.ok('flush', key=record['key']) is True
     change = b.ok('changed')
     assert change['ranges'] == [[0, 0]] and not change['lost']
+    hints = b.ok('public_changes')
+    opaque_key = ':'.join(record['key'].split(':')[:2])
+    assert any(hint['key'] == opaque_key and hint['ranges'] == [[0, 0]] for hint in hints)
+    assert all(set(hint) == {'key', 'ranges', 'count'} and len(hint['key'].split(':')) == 2 for hint in hints)
+    assert record['key'] not in json.dumps(hints)
+    REPORT['public_watch_metadata_only'] = True
     assert b.ok('get', key=record['key'])['data'] == updated
     REPORT['watch'] = True
     a.ok('background')
@@ -246,8 +253,39 @@ try:
     verify.ok('open', key=record['key'])
     assert verify.ok('get') == {'data': updated, 'seq': 8}
     verify.stop()
-    switched.stop()
     REPORT['owner_semantic_switch'] = True
+    competing = Peer(25)
+    competing.ok('attach')
+    competing.ok('owner', **record)
+    assert switched.ok('watch') is True
+    # Real independent owners race across maintained network transactions while
+    # actual core watches update the local cache. A stale write must never be
+    # assigned a later sequence and overwrite the newer owner's content.
+    sequence = 8
+    current = updated
+    for round_number in range(8):
+        older = current + [100 + round_number]
+        newer = current + [200 + round_number]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            stale = pool.submit(switched.command, 'set', sequence=sequence + 1, payload=older)
+            fresh_write = pool.submit(competing.command, 'set', sequence=sequence + 2, payload=newer)
+            outcomes = [stale.result(), fresh_write.result()]
+        assert all(result in ({'ok': 'replicated'}, {'ok': 'conflict'}, {'error': True}) for result in outcomes)
+        observed = switched.ok('get')
+        assert observed['seq'] <= sequence + 2, 'stale data was assigned a later sequence'
+        if observed['seq'] == sequence + 2:
+            assert observed['data'] == newer, 'stale data overwrote the newer owner value'
+        else:
+            # Reconcile actual state after contention before explicitly issuing
+            # another owner operation. The production method never retries.
+            assert competing.ok('set', sequence=sequence + 2, payload=newer) == 'replicated'
+        assert switched.ok('set', sequence=sequence + 1, payload=older) == 'conflict'
+        assert switched.ok('get') == {'data': newer, 'seq': sequence + 2}
+        assert competing.ok('get') == {'data': newer, 'seq': sequence + 2}
+        current, sequence = newer, sequence + 2
+    REPORT['competing_republication'] = True
+    competing.stop()
+    switched.stop()
     for index in (2, 3):
         state = server_api(index, {'id': 1, 'op': 'GetState'})
         assert 'DHTV' in state['value']['config']['config']['capabilities']['disable']

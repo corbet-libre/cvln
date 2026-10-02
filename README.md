@@ -27,7 +27,10 @@ schema and subkeys. Republication preserves sequence and decrypted content;
 fresh nonce/ciphertext/signature are expected. Core owns signature checks,
 encryption, replication, offline persistence and watch reconciliation. The
 adapter refuses equal-sequence conflicts and never retries ambiguous writes.
-`Node::records` remains the underlying default-safe native RoutingContext.
+Startup staging is serialized with the first attachment attempt. Once attachment
+has been attempted, republication uses core's atomic online DHT transaction;
+offline failure never falls back to a separate check/set. Raw core handles stay
+private. Public watch events carry only opaque keys, changed ranges and count.
 `signed_record_import()` refuses external import; no production table mutation,
 format conversion or third-party re-signing is implemented.
 `browser_https()` also refuses; native success cannot qualify an HTTPS PWA.
