@@ -1,10 +1,11 @@
 # Native Records boundary
 
 Veilid owns fanout, consensus, watches, eviction, persistence and rehydration.
-`Node::records()` borrows the existing core runtime. The adapter does not put a
+`Node::record_backend()` shares the existing core runtime. The adapter does not put a
 per-peer fanout engine in front of native core or start another stack.
 
-Native create/open/get/set/watch and persisted owner reopen are directly available.
+Native initialization, authenticated reads, semantic republication, watch hints
+and persisted owner reopen are available through bounded record capabilities.
 Owner republication uses the owner's own keys through these public operations.
 This avoids any need to import third-party records. Switch identity means the
 original full read key, owner/schema, subkeys, sequence and decrypted content.
@@ -44,13 +45,28 @@ full key, replacing creation's newly generated secret before any values are used
 
 `Record::republish(subkey, sequence, plaintext)` accepts only its own writer.
 It returns `Queued`, `Replicated` or an authenticated conflicting value. Same
-sequence/content is reconciled by flush without a new set. A higher or conflicting
-equal sequence is not overwritten. An uncertain error is returned without retry.
-The native core owns the sole queue and durable store. Record drop retains its
-resource reservation until actual upstream close finishes; timeout/cancellation
-cannot silently release an in-flight open's reservation.
+sequence/content is checked without a new set. Before the first attachment attempt,
+local staging holds a startup read lease through the actual write. Attach takes the
+exclusive lease and permanently ends staging, including failed/cancelled attempts.
+Thereafter, core's original `DHTTransaction` checks and sets the same transaction
+snapshot; disagreement rolls back before commit. There is no offline fallback.
+A higher or conflicting equal sequence is not overwritten. An uncertain error is
+returned without retry. Caller cancellation leaves mutation and consuming commit/
+rollback cleanup running with the record reservation held; close waits for it.
+The native core owns the sole queue and durable store. In-flight opens likewise
+retain their reservation. A saturated factory refuses further records.
 
-Watch hints contain bounded subkey ranges, not invented sequence numbers or ACKs.
+The public raw RoutingContext escape is removed: it could otherwise attach core
+or change a writer outside these gates. Restore composition must prepare the runtime,
+initialize/stage the owner's original record, then attach and await actual flush.
+Mesh exposes this order as `VeilidRuntime::prepare` followed by `attach`.
+
+Public `Update::ValueChange(RecordHint)` drops the full read key and optional
+plaintext before broadcasting. It carries only the original opaque locator,
+changed ranges and remaining watch count. Compile-fail extraction tests and the
+real network subscriber check this boundary. Record hints add no sequence or ACK.
+The real network fixture also races independent owner transactions against core
+watch updates and verifies that stale content never receives a later sequence.
 Lag, termination and shutdown require refresh. Explicit close waits for the core;
 keep the Tokio runtime alive through node shutdown.
 

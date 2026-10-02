@@ -6,10 +6,10 @@ use std::{
     sync::{Arc, Weak},
     time::Duration,
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit, broadcast};
+use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore, SemaphorePermit, broadcast};
 use veilid_core::{
-    OperationId, RouteId, RoutingContext, Target, VeilidAPI, VeilidAppLifecycleState, VeilidConfig,
-    VeilidStateAttachment, VeilidUpdate, VeilidValueChange,
+    OpaqueRecordKey, OperationId, RouteId, RoutingContext, Target, ValueSubkeyRangeSet, VeilidAPI,
+    VeilidAppLifecycleState, VeilidConfig, VeilidStateAttachment, VeilidUpdate,
 };
 
 static STACK: Semaphore = Semaphore::const_new(1);
@@ -31,10 +31,35 @@ pub struct Limits {
 pub enum Update {
     /// Upstream attachment state, without node identities or diagnostic logs.
     Attachment(VeilidStateAttachment),
-    /// Upstream DHT watch hint, never a delivery receipt.
-    ValueChange(VeilidValueChange),
+    /// Opaque DHT watch hint, never a read capability, value or delivery receipt.
+    ValueChange(RecordHint),
     /// Runtime shutdown.
     Shutdown,
+}
+
+/// Public refresh metadata only. Core's FULL RecordKey and optional decrypted
+/// ValueData are removed before any broadcast subscriber can observe the event.
+///
+/// The opaque key has no read-secret accessor:
+/// ```compile_fail
+/// fn extract(hint: cvln::RecordHint) {
+///     let _ = hint.key.encryption_key();
+/// }
+/// ```
+/// No plaintext value is present on the public event:
+/// ```compile_fail
+/// fn extract(hint: cvln::RecordHint) {
+///     let _ = hint.value;
+/// }
+/// ```
+#[derive(Clone)]
+pub struct RecordHint {
+    /// Original public locator, without the record's secret read capability.
+    pub key: OpaqueRecordKey,
+    /// Original inclusive changed ranges. Empty means the watch was lost.
+    pub subkeys: ValueSubkeyRangeSet,
+    /// Remaining watch count; zero means the watch was lost.
+    pub count: u32,
 }
 
 struct Subscription {
@@ -92,7 +117,12 @@ impl Hub {
                 let _ = self.updates.send(Update::Attachment(*state));
             }
             VeilidUpdate::ValueChange(change) => {
-                let _ = self.updates.send(Update::ValueChange(*change));
+                let hint = RecordHint {
+                    key: change.key.opaque(),
+                    subkeys: change.subkeys,
+                    count: change.count,
+                };
+                let _ = self.updates.send(Update::ValueChange(hint));
             }
             VeilidUpdate::Shutdown => {
                 self.close_all();
@@ -106,6 +136,12 @@ impl Hub {
 
 /// Sole runtime owner. Explicit shutdown is preferred; dropping schedules shutdown
 /// on the creating Tokio runtime and retains the singleton permit until it finishes.
+/// Raw core handles cannot bypass attachment or record writer serialization:
+/// ```compile_fail
+/// fn bypass(node: &cvln::Node) {
+///     let _ = node.records();
+/// }
+/// ```
 pub struct Node {
     api: Option<VeilidAPI>,
     permit: Option<SemaphorePermit<'static>>,
@@ -113,6 +149,7 @@ pub struct Node {
     limits: Limits,
     runtime: tokio::runtime::Handle,
     record_backend: Mutex<Option<(usize, crate::Records)>>,
+    startup: Arc<RwLock<bool>>,
 }
 impl Node {
     /// Start core locally without attaching. Uses the supplied upstream storage,
@@ -146,6 +183,7 @@ impl Node {
                 limits,
                 runtime,
                 record_backend: Mutex::new(None),
+                startup: Arc::new(RwLock::new(false)),
             })
         })
         .await
@@ -160,6 +198,13 @@ impl Node {
 
     /// Attach and await core's PublicInternet-ready condition, with a deadline.
     pub async fn attach(&self) -> Result<(), Error> {
+        // The flag never returns to false, including failed/cancelled attachment.
+        // Startup writes retain a read lease until their actual operation finishes.
+        let mut attached = tokio::time::timeout(self.limits.deadline, self.startup.write())
+            .await
+            .map_err(|_| Error::Timeout)?;
+        *attached = true;
+        drop(attached);
         self.api().attach().await?;
         let _ = self
             .api()
@@ -177,9 +222,8 @@ impl Node {
         })
     }
 
-    /// Native DHT access on the same stack, with upstream default safety routing.
-    /// This is not the signed-byte cdht Backend: external import is still refused.
-    pub fn records(&self) -> Result<RoutingContext, Error> {
+    // Internal routing context only: exporting it would bypass startup/writer gates.
+    pub(crate) fn records(&self) -> Result<RoutingContext, Error> {
         Ok(self.api().routing_context()?.with_default_safety()?)
     }
 
@@ -199,6 +243,7 @@ impl Node {
             self.hub.updates.clone(),
             maximum,
             self.limits.deadline,
+            self.startup.clone(),
         )?;
         *current = Some((maximum.get(), backend.clone()));
         Ok(backend)

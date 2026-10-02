@@ -12,6 +12,8 @@ print(p['source'].split('#')[1])
 PY
 )
 cvln_root=$(pwd)
+cvln_reports="${CI_ACCEPTANCE_ARTIFACTS:-$cvln_root}"
+mkdir -p "$cvln_reports"
 cvln_target=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 git -c http.userAgent=network-adapter-ci init "$RUNNER_TEMP/cvln-upstream"
 git -C "$RUNNER_TEMP/cvln-upstream" -c http.userAgent=network-adapter-ci fetch --depth=1 https://gitlab.com/veilid/veilid.git "$cvln_upstream"
@@ -21,10 +23,12 @@ git -C "$RUNNER_TEMP/cvln-upstream" switch --detach FETCH_HEAD
 env -u CARGO_ENCODED_RUSTFLAGS -u LLVM_PROFILE_FILE -u CARGO_LLVM_COV_TARGET_DIR -u CARGO_LLVM_COV -u CARGO_LLVM_COV_SHOW_ENV \
   RUSTFLAGS='--cfg tokio_unstable' CARGO_TARGET_DIR="${CVLN_SERVER_TARGET_DIR:-${CI_CACHE_ROOT:-$cvln_root/target}/cvln-server}" \
   cargo build --locked --manifest-path "$RUNNER_TEMP/cvln-upstream/Cargo.toml" -p veilid-server
-mkdir -p target/network-image
-cp "${CVLN_SERVER_TARGET_DIR:-${CI_CACHE_ROOT:-$cvln_root/target}/cvln-server}/debug/veilid-server" "$cvln_target/debug/examples/participant" target/network-image/
-cp "$RUNNER_TEMP/cvln-upstream/Cargo.lock" server-Cargo.lock
-printf '%s\n' "$cvln_upstream" > upstream-revision.txt
+CVLN_NETWORK_PROGRAMS="$cvln_reports/network-image"
+export CVLN_NETWORK_PROGRAMS
+mkdir -p "$CVLN_NETWORK_PROGRAMS"
+cp "${CVLN_SERVER_TARGET_DIR:-${CI_CACHE_ROOT:-$cvln_root/target}/cvln-server}/debug/veilid-server" "$cvln_target/debug/examples/participant" "$CVLN_NETWORK_PROGRAMS/"
+cp "$RUNNER_TEMP/cvln-upstream/Cargo.lock" "$cvln_reports/server-Cargo.lock"
+printf '%s\n' "$cvln_upstream" > "$cvln_reports/upstream-revision.txt"
 if [[ "${CVLN_NETWORK_EXECUTOR:-docker}" == nixos-test ]]; then
   bash ci/run-network-vm.sh
 else

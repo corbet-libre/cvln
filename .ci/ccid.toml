@@ -16,3 +16,11 @@ commands = [["bash", "ci/republish-check.sh"]]
 [checks.resolve]
 kind = "commands"
 commands = [["bash", "ci/resolve-check.sh"]]
+
+[checks.acceptance-preflight]
+kind = "commands"
+commands = [["bash", "ci/acceptance-preflight.sh"]]
+
+[checks.acceptance]
+kind = "commands"
+commands = [["bash", "ci/acceptance.sh"]]

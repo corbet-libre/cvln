@@ -19,4 +19,5 @@ export RUNNER_TEMP
 RUNNER_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/cvln-network-check.XXXXXXXX")
 bash ci/coverage-network.sh
 python3 .github/test-source-coverage.py
-python3 .github/check-source-coverage.py coverage.lcov coverage.json coverage.txt
+cvln_reports="${CI_ACCEPTANCE_ARTIFACTS:-.}"
+python3 .github/check-source-coverage.py "$cvln_reports/coverage.lcov" "$cvln_reports/coverage.json" "$cvln_reports/coverage.txt"

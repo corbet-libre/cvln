@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Require main declarations and one resolved revision per first-party crate."""
 import re
+import argparse
+import json
 import os
 import subprocess
-import sys
 import tomllib
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -13,7 +14,7 @@ SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
 def check_lock(packages):
-    names = {p['name'] for p in packages if FIRST_PARTY.match(p.get('source', ''))}
+    names = {p['name'] for p in packages if FIRST_PARTY.match((p.get('source') or ''))}
     for name in names:
         entries = [p for p in packages if p['name'] == name]
         if len(entries) != 1:
@@ -24,6 +25,21 @@ def check_lock(packages):
             raise ValueError(f'Missing resolved revision for {name}')
         if query != {'branch': ['main']}:
             raise ValueError(f'Invalid first-party source selector for {name}')
+
+
+def check_metadata(value):
+    if value.get('version') != 1 or not value.get('packages'):
+        raise ValueError('Missing original Cargo metadata graph')
+    packages = value['packages']
+    identities = {p['id'] for p in packages}
+    if len(identities) != len(packages):
+        raise ValueError('Duplicate Cargo package identity')
+    if not value.get('workspace_members') or not set(value['workspace_members']) <= identities:
+        raise ValueError('Missing actual workspace package')
+    nodes = value.get('resolve', {}).get('nodes', [])
+    if {n['id'] for n in nodes} != identities:
+        raise ValueError('Incomplete resolved Cargo graph')
+    check_lock(packages)
 
 
 def check_manifest(value):
@@ -61,7 +77,15 @@ def self_test():
     source = 'git+' + repo + '?branch=main#' + 'a' * 40
     package = {'name': 'example', 'source': source}
     check_lock([package])
-    check_lock([{'name': 'local'}])
+    check_lock([{'name': 'local', 'source': None}])
+    metadata = {'version': 1, 'packages': [dict(package, id='package')],
+                'workspace_members': ['package'], 'resolve': {'nodes': [{'id': 'package'}]}}
+    check_metadata(metadata)
+    rejects(check_metadata, {})
+    rejects(check_metadata, dict(metadata, resolve={'nodes': []}))
+    rejects(check_metadata, dict(metadata, workspace_members=['unknown']))
+    rejects(check_metadata, dict(metadata, packages=metadata['packages'] * 2))
+    rejects(check_metadata, dict(metadata, packages=[dict(package, id='package', source=source.replace('main', 'wrong'))]))
     rejects(check_lock, [dict(package, source='git+' + repo + '?rev=' + 'a' * 40 + '#' + 'a' * 40)])
     for packages in ([package, package], [package, {'name': 'example'}],
                      [package, dict(package, source=source[:-1] + 'b')],
@@ -80,9 +104,16 @@ def self_test():
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--archive', action='store_true')
+    parser.add_argument('--self-test', action='store_true')
+    parser.add_argument('--metadata', type=Path)
+    args = parser.parse_args()
     self_test()
-    if '--self-test' not in sys.argv:
-        if '--archive' in sys.argv:
+    if args.metadata:
+        check_metadata(json.loads(args.metadata.read_text()))
+    if not args.self_test:
+        if args.archive:
             # The executor has verified a committed source archive. It intentionally
             # contains no .git directory; inspect its source files before resolution.
             paths = []

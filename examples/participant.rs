@@ -42,7 +42,7 @@ mod native {
         )
         .await?;
         let messages = node.messages()?;
-        let records = node.records()?;
+        let mut public_updates = node.updates();
         let factory = node.record_backend(NonZeroUsize::new(2).unwrap())?;
         let mut held_record: Option<cvln::Record> = None;
         let mut listeners: HashMap<String, Listener> = HashMap::new();
@@ -58,6 +58,24 @@ mod native {
             }
             let result: Result<Value, Box<dyn std::error::Error>> = async {
                 Ok(match operation {
+                    "public_changes" => {
+                        let mut hints = Vec::new();
+                        while let Ok(update) = public_updates.try_recv() {
+                            if let cvln::Update::ValueChange(cvln::RecordHint {
+                                key,
+                                subkeys,
+                                count,
+                            }) = update
+                            {
+                                let ranges: Vec<_> = subkeys
+                                    .ranges()
+                                    .map(|range| (*range.start(), *range.end()))
+                                    .collect();
+                                hints.push(json!({"key":key,"ranges":ranges,"count":count}));
+                            }
+                        }
+                        json!(hints)
+                    }
                     "attach" => {
                         node.attach().await?;
                         json!(true)
@@ -104,18 +122,23 @@ mod native {
                         }
                     }
                     "create" => {
-                        let d = records
-                            .create_dht_record(CRYPTO_KIND_VLD0, DHTSchema::dflt(1)?, None)
+                        if held_record.is_some() {
+                            return Err("record already held".into());
+                        }
+                        let owner = Crypto::generate_keypair(CRYPTO_KIND_VLD0)?;
+                        let schema = DHTSchema::dflt(1)?;
+                        let read_bytes: [u8; 32] =
+                            serde_json::from_value(request["read_secret"].clone())?;
+                        let read_secret = BareSharedSecret::new(&read_bytes);
+                        let record = factory
+                            .initialize(cvln::RecordInitializer::owner(
+                                schema.clone(),
+                                owner.clone(),
+                                SharedSecret::new(CRYPTO_KIND_VLD0, read_secret.clone()),
+                            ))
                             .await?;
-                        let key = d.key();
-                        let owner = d.owner_keypair().ok_or("missing owner")?;
-                        let schema = d.schema();
-                        records.close_dht_record(key.clone()).await?;
-                        held_record = Some(
-                            factory
-                                .owner(key.clone(), schema.clone(), owner.clone())
-                                .await?,
-                        );
+                        let key = RecordKey::from_opaque(record.key(), Some(read_secret));
+                        held_record = Some(record);
                         // Job-private channel only; never a log or artifact.
                         json!({"key":key,"owner":owner,"schema":schema})
                     }
