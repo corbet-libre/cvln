@@ -33,7 +33,7 @@ Path(os.environ['WASM_BINDGEN_TEST_WEBDRIVER_JSON']).write_text(json.dumps({
         'args': ['--no-sandbox','--disable-dev-shm-usage','--no-first-run',
                  '--no-default-browser-check','--disable-background-networking',
                  '--disable-component-update','--disable-sync','--no-proxy-server',
-                 '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
+                 '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
                  '--user-data-dir='+str(Path(os.environ['RUNNER_TEMP'])/'browser-profile')]
     }
 })+'\n')
@@ -84,6 +84,7 @@ PY
 coverage_phase() {
   python3 .github/test-source-coverage.py
   python3 .github/check-source-coverage.py "$CI_ACCEPTANCE_ARTIFACTS/coverage.lcov" "$CI_ACCEPTANCE_ARTIFACTS/coverage.json" "$CI_ACCEPTANCE_ARTIFACTS/coverage.txt"
+  bash ci/coverage-browser.sh
 }
 policy_phase() {
   python3 .github/check-first-party.py --archive --metadata "$DEPENDENCY_METADATA"
@@ -91,7 +92,13 @@ policy_phase() {
 }
 phase native bash ci/native-check.sh
 phase wasm cargo check --locked --target wasm32-unknown-unknown
-phase browser cargo test --locked --target wasm32-unknown-unknown --test browser
+# The owned browser coverage runtime builds minicov for wasm32 even in this stable
+# phase, and minicov hard-codes the compiler name `clang`: the qualified compiler's
+# directory goes in front of PATH for this one phase only (no PATH fallback).
+printf '%s  %s\n' "$CI_ACCEPTANCE_WASM_COVERAGE_SHA256" "$CI_ACCEPTANCE_WASM_COVERAGE_SETUP" | sha256sum --check --strict
+wasm_clang_dir=$(. "$CI_ACCEPTANCE_WASM_COVERAGE_SETUP" >/dev/null 2>&1; dirname "$CC_wasm32_unknown_unknown")
+[[ "$wasm_clang_dir" == /nix/store/* ]]
+PATH="$wasm_clang_dir:$PATH" phase browser cargo test --locked --target wasm32-unknown-unknown --test browser
 phase native-network network_phase
 phase coverage coverage_phase
 phase dependency-policy policy_phase
