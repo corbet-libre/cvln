@@ -9,6 +9,7 @@ for cvln_tool in cargo rustc rustfmt cargo-clippy cargo-deny curl tar python3 sh
 done
 [[ -r /dev/kvm && -w /dev/kvm ]]
 [[ -d "$(rustc --print target-libdir --target wasm32-unknown-unknown)" ]]
+python3 -c 'import selenium'
 {
   rustc --version --verbose
   cargo --version
@@ -22,6 +23,14 @@ done
     . "$CI_ACCEPTANCE_COVERAGE_SETUP"
     rustc --version --verbose
     cargo llvm-cov --version
+  )
+  (
+    printf '%s  %s\n' "$CI_ACCEPTANCE_WASM_COVERAGE_SHA256" "$CI_ACCEPTANCE_WASM_COVERAGE_SETUP" | sha256sum --check --strict
+    . "$CI_ACCEPTANCE_WASM_COVERAGE_SETUP"
+    rustc --version --verbose
+    [[ -d "$(rustc --print target-libdir --target wasm32-unknown-unknown)" ]]
+    "$LLVM_COV" --version
+    "$LLVM_PROFDATA" --version
   )
 } > "$CI_ACCEPTANCE_ARTIFACTS/tool-versions.txt"
 python3 .github/check-first-party.py --archive

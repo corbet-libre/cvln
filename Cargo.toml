@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.89"
 description = "Transport leaf for the Veilid network, the primary P2P backend under the cmsh facade"
 license = "LGPL-3.0-only WITH LGPL-3.0-linking-exception"
-repository = "https://github.com/corbet-foss/cvln"
+repository = "https://git.corbet.ch/corbet-foss/cvln.git"
 readme = "README.md"
 publish = false
 include = ["Cargo.toml", "src/**", "README.md", "LICENSE", "LICENSE.md", "LICENSES/LGPL-3.0-only.txt", "LICENSES/LGPL-3.0-linking-exception.txt", "LICENSES/GPL-3.0-only.txt"]
@@ -29,7 +29,9 @@ tempfile = "3"
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
+browser-coverage-runtime = { path = ".ci/coverage-runtime" }
 
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(owned_browser_coverage)"] }

@@ -44,6 +44,8 @@ steps:
         CI_ACCEPTANCE_BROWSER_SHA256='4b4687d368b60df48b6c598b947c3a4715adcb7a1d23eca8b2e080fbb0f1866b'
         CI_ACCEPTANCE_COVERAGE_SETUP='/nix/store/a7wahr975zknixs667f1vl68r4jpm5kx-cmty-coverage-tools/share/cmty-coverage-tools/setup.sh'
         CI_ACCEPTANCE_COVERAGE_SHA256='212a02eaa479a023b9ef94d8907269de2c6f1c8dce6337f4f6904b8f97ba6f96'
+        CI_ACCEPTANCE_WASM_COVERAGE_SETUP='/nix/store/hddk15hgahw73wk2hdfir1v0si7vcs61-cmty-wasm-coverage-tools/share/cmty-wasm-coverage-tools/setup.sh'
+        CI_ACCEPTANCE_WASM_COVERAGE_SHA256='b169bbb42929bbb673f1eda497d98cae1891803c4c6285471f8735d880047e3b'
         printf '%s  %s\n' "$$CI_ACCEPTANCE_STABLE_SHA256" "$$CI_ACCEPTANCE_STABLE_SETUP" | sha256sum --check --strict
         . "$$CI_ACCEPTANCE_STABLE_SETUP"
         acceptance_stable_cargo=$$(command -v cargo)
@@ -58,9 +60,11 @@ steps:
         [ "$$(command -v rustc)" = "$$acceptance_stable_rustc" ]
         # Verify availability now; source coverage only inside owner coverage subshell.
         printf '%s  %s\n' "$$CI_ACCEPTANCE_COVERAGE_SHA256" "$$CI_ACCEPTANCE_COVERAGE_SETUP" | sha256sum --check --strict
+        printf '%s  %s\n' "$$CI_ACCEPTANCE_WASM_COVERAGE_SHA256" "$$CI_ACCEPTANCE_WASM_COVERAGE_SETUP" | sha256sum --check --strict
         export CI_ACCEPTANCE_STABLE_SETUP CI_ACCEPTANCE_STABLE_SHA256
         export CI_ACCEPTANCE_BROWSER_SETUP CI_ACCEPTANCE_BROWSER_SHA256
         export CI_ACCEPTANCE_COVERAGE_SETUP CI_ACCEPTANCE_COVERAGE_SHA256
+        export CI_ACCEPTANCE_WASM_COVERAGE_SETUP CI_ACCEPTANCE_WASM_COVERAGE_SHA256
         export TMPDIR="$${TMPDIR:-/tmp}" PYTHONDONTWRITEBYTECODE=1
         : "$${CARGO_HOME:?}" "$${SOURCE_ARCHIVE:?}" "$${SOURCE_SHA256:?}" "$${CI_COMMIT_SHA:?}"
         : "$${CI_REPOSITORY_URL:?}" "$${DEPENDENCY_SOURCE_ARCHIVE:?}" "$${DEPENDENCY_SOURCE_SHA256:?}"
@@ -149,6 +153,7 @@ steps:
         files = ['preflight.log', 'resolution.log', 'closure-manifest.json', 'phases.json',
                  'baseline-dependency-metadata.json', 'resolved-dependency-metadata.json',
                  'coverage.json', 'coverage.lcov', 'coverage.txt', 'tool-versions.txt',
+                 'wasm-coverage.json', 'wasm-coverage.lcov', 'wasm-coverage.txt', 'browser-coverage-runtime.json', 'browser-coverage.wasm',
                  'network-report.json', 'server-Cargo.lock', 'upstream-revision.txt', 'network-nixpkgs.json',
                  'runner-artifact.sha256', 'runner-version.txt', 'webdriver.json'] + [p['log'] for p in phases]
         artifacts = {name: sha(root / name) for name in files}
@@ -165,7 +170,7 @@ steps:
                   'candidate_lock_sha256': receipt['candidate_lock_sha256'], 'phases': phases, 'artifacts': artifacts,
                   'tool_setups': {name: {'path': os.environ['CI_ACCEPTANCE_' + name.upper() + '_SETUP'],
                                        'sha256': os.environ['CI_ACCEPTANCE_' + name.upper() + '_SHA256']}
-                                 for name in ['stable', 'browser', 'coverage']},
+                                 for name in ['stable', 'browser', 'coverage', 'wasm_coverage']},
                   'promotion': 'requires independent Crow/head/base/report verification'}
         (root / 'acceptance.json').write_text(json.dumps(result, sort_keys=True, indent=2) + '\n')
         print(json.dumps({'acceptance_receipt': str(root / 'acceptance.json'), 'sha256': sha(root / 'acceptance.json')}))
