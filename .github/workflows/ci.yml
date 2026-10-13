@@ -34,7 +34,7 @@ jobs:
         retention-days: 7
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 50
     steps:
     - uses: actions/checkout@v4
       with:
@@ -62,6 +62,9 @@ jobs:
       with:
         name: rustfmt-patch
         path: ${{ runner.temp }}/rustfmt.patch
+    - name: Native system dependencies
+      run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libssl-dev
+        pkg-config
     - run: cargo clippy --locked --all-targets -- -D warnings
     - run: cargo test --locked
     - run: cargo check --locked --target wasm32-unknown-unknown
@@ -85,8 +88,27 @@ jobs:
     needs:
     - resolve
     - check
+    - native-network
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        name: native-network
+    - name: Require complete library line and branch coverage
+      run: 'python3 .github/test-source-coverage.py
+
+        python3 .github/check-source-coverage.py coverage.lcov coverage.json coverage.txt'
+  native-network:
+    needs:
+    - resolve
+    - check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v4
       with:
@@ -100,35 +122,32 @@ jobs:
         components: llvm-tools-preview
     - uses: Swatinem/rust-cache@v2
       with:
-        prefix-key: coverage
         cache-on-failure: true
+        prefix-key: coverage-network
+    - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libssl-dev
+        pkg-config
     - uses: taiki-e/install-action@v2
       with:
         tool: cargo-llvm-cov
-    - run: 'rustc --version
-
-        cargo llvm-cov --version'
-    - name: Measure real native round trips and failure paths
-      run: cargo llvm-cov --locked --workspace --all-features --branch --no-cfg-coverage --no-cfg-coverage-nightly --ignore-filename-regex '/tests/' --json --output-path coverage.json
-    - name: Export exact line and branch locations
-      run: cargo llvm-cov report --locked --branch --ignore-filename-regex '/tests/' --lcov --output-path coverage.lcov
-    - name: Cross-check emitted line inventory independently
-      run: cargo llvm-cov report --locked --branch --ignore-filename-regex '/tests/' --text --output-path coverage.txt
-    - name: Require complete line and branch coverage
-      run: 'python3 .github/test-source-coverage.py
-
-        python3 .github/check-source-coverage.py coverage.lcov coverage.json coverage.txt'
+    - run: bash ci/coverage-network.sh
     - uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: coverage
-        path: 'coverage.json
+        name: native-network
+        path: 'network-report.json
 
           Cargo.lock
 
-          resolver.txt
+          server-Cargo.lock
+
+          upstream-revision.txt
+
+
+          coverage.json
+
 
           coverage.lcov
+
 
           coverage.txt'
         retention-days: 7
@@ -143,3 +162,9 @@ permissions:
 env:
   CARGO_BUILD_JOBS: 2
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_HTTP_USER_AGENT: network-adapter-ci
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+  RUSTFLAGS: --cfg tokio_unstable
