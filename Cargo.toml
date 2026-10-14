@@ -29,7 +29,7 @@ tempfile = "3"
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
-browser-coverage-runtime = { path = ".ci/coverage-runtime" }
+browser-coverage-runtime = { package = "browser-coverage-runtime-cvln", path = ".ci/coverage-runtime" }
 
 [lints.rust]
 unsafe_code = "forbid"
