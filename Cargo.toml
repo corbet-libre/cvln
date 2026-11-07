@@ -2,7 +2,6 @@
 name = "cvln"
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.89"
 description = "Transport leaf for the Veilid network, the primary P2P backend under the cmsh facade"
 license = "LGPL-3.0-only WITH LGPL-3.0-linking-exception"
 repository = "https://git.corbet.ch/corbet-foss/cvln.git"
