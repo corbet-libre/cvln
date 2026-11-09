@@ -34,3 +34,8 @@ browser-coverage-runtime = { package = "browser-coverage-runtime-cvln", path = "
 unsafe_code = "forbid"
 missing_docs = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(owned_browser_coverage)"] }
+
+# Rule 1 exception (process-global state): `native`, `records` and `owner_republish` each start the
+# crate's one process-global Veilid core (src/native.rs:164: one STACK permit -> AlreadyStarted), so a
+# merged binary cannot run them; `browser` is the wasm32-only target of the browser CI leg. These four
+# integration-test binaries stay separate.
