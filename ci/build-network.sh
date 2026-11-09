@@ -16,7 +16,7 @@ cvln_reports="${CI_ACCEPTANCE_ARTIFACTS:-$cvln_root}"
 mkdir -p "$cvln_reports"
 cvln_target=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 git -c http.userAgent=network-adapter-ci init "$RUNNER_TEMP/cvln-upstream"
-git -C "$RUNNER_TEMP/cvln-upstream" -c http.userAgent=network-adapter-ci fetch --depth=1 https://gitlab.com/veilid/veilid.git "$cvln_upstream"
+git -C "$RUNNER_TEMP/cvln-upstream" -c http.userAgent=network-adapter-ci fetch --depth=1 "${VEILID_GIT_URL:-https://gitlab.com/veilid/veilid.git}" "$cvln_upstream"
 git -C "$RUNNER_TEMP/cvln-upstream" switch --detach FETCH_HEAD
 # One upstream revision for participant and real server. Keep its own resolution
 # as evidence: the server has additional dependencies outside the adapter graph.
