@@ -13,7 +13,7 @@ print(version)
 PY
 )
 cvln_wasm_archive="wasm-bindgen-${cvln_wasm_version}-x86_64-unknown-linux-musl.tar.gz"
-cvln_wasm_base="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${cvln_wasm_version}"
+cvln_wasm_base="${WASM_BINDGEN_DOWNLOAD_BASE:-https://github.com/wasm-bindgen/wasm-bindgen/releases/download}/${cvln_wasm_version}"
 cvln_wasm_dir="$CI_ACCEPTANCE_ARTIFACTS/wasm-runner"
 mkdir "$cvln_wasm_dir"
 cd "$cvln_wasm_dir"
