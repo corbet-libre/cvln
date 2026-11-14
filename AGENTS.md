@@ -10,7 +10,7 @@ Write comments and documentation in English. Owned code forbids unsafe Rust
 - `test -p cvln --locked` (exit 0: native lifecycle/storage/refusals 1,
   records 1, lib 0, doc 3)
 - `check -p cvln --locked --target wasm32-unknown-unknown` (exit 0)
-- CI-only (GHA `.ci/verify.sh`): wasm exec (`tests/browser.rs`, headless
+- CI-only (GHA verify (declared commands in `.ci/ccid.toml`)): wasm exec (`tests/browser.rs`, headless
   Chrome), nightly `llvm-cov` coverage gate (`docs/COVERAGE.md`).
 
 ## Hard invariants (each with its enforcing test)
