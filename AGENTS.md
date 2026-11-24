@@ -3,7 +3,7 @@
 Write comments and documentation in English. Owned code forbids unsafe Rust
 (`#![forbid(unsafe_code)]`, `src/lib.rs:4`).
 
-## Build and test (lane: `~/agents/scratch/cbuild <lane> ...`)
+## Build and test
 
 - `fmt -p cvln -- --check` (exit 0)
 - `clippy -p cvln --locked --all-targets -- -D warnings` (exit 0)
