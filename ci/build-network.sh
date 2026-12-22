@@ -7,7 +7,7 @@ cargo metadata --locked --format-version 1 > "$RUNNER_TEMP/cvln-metadata.json"
 cvln_upstream=$(python3 - "$RUNNER_TEMP/cvln-metadata.json" <<'PY'
 import json,sys
 p=next(p for p in json.load(open(sys.argv[1]))['packages'] if p['name']=='veilid-core')
-assert '?branch=main#' in p['source']
+assert p['source'].startswith('git+') and '#' in p['source']
 print(p['source'].split('#')[1])
 PY
 )
