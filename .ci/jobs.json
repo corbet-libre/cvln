@@ -2,8 +2,25 @@
   "schema": 1,
   "generator": "ccid render v1",
   "tool_revision": "",
-  "manifest_sha256": "c68182074b3b6ea2b9c32dc581eb7a344737d7cd60bf6268d3e1fdff18f3dbe7",
+  "manifest_sha256": "d83c27ad963ab742eebab673902636fffa319a8901330b4925660090702eb0e1",
   "jobs": {
+    "coverage": {
+      "job": "coverage",
+      "scheduler": "forgejo",
+      "checks": [
+        "coverage"
+      ],
+      "workflow": "coverage",
+      "command": [
+        "bash",
+        ".ci/run-cached.sh"
+      ],
+      "runs_on": "linux",
+      "events": [
+        "manual"
+      ],
+      "archive_inputs": true
+    },
     "verify": {
       "job": "verify",
       "scheduler": "forgejo",

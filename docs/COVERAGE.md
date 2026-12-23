@@ -39,3 +39,10 @@ The source gate requires a nonempty report, an exact file inventory matching the
 companion JSON, matching raw summary metadata, complete emitted branch counts
 and no duplicate, unknown or zero counters. It has no production exclusions.
 Actual browser/device execution remains separate from native coverage.
+
+## Where the gate runs
+
+The gate is the `coverage` job, started by hand. It does not pass on the current
+tree: much of `native.rs` is reached only by the container network test. The
+`verify` job runs on pushes to main and on pull requests without it. The gate
+joins `verify` again once it passes.

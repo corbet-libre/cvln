@@ -6,10 +6,10 @@ exec 2>&1
 : "${CI_COMMIT_SHA:?Missing verified source revision}"
 : "${CI_REPOSITORY_URL:?Missing canonical repository identity}"
 : "${CHECKS:?Missing declared check selection}"
-if [ "$CHECKS" != "verify" ]; then
-  echo "CHECKS must be exactly 'verify', got: $CHECKS" >&2
-  exit 2
-fi
+case "$CHECKS" in
+  verify | coverage) ;;
+  *) echo "CHECKS must be 'verify' or 'coverage', got: $CHECKS" >&2; exit 2 ;;
+esac
 test -f Cargo.lock || { echo 'Cargo.lock must be present (committed snapshot)' >&2; exit 2; }
 cache_root=${CI_CACHE_ROOT:-${CARGO_HOME:-}}
 [[ $cache_root = /* ]] || { echo 'An absolute persistent CI_CACHE_ROOT or CARGO_HOME is required' >&2; exit 2; }
@@ -61,5 +61,5 @@ cargo --version
 python3 --version
 rustup run nightly rustc -vV
 rustup run nightly cargo llvm-cov --version
-"$CCID_BIN" cached --repo "$PWD" --check verify
-test -s ".ccid/results/verify.jsonl"
+"$CCID_BIN" cached --repo "$PWD" --check "$CHECKS"
+test -s ".ccid/results/$CHECKS.jsonl"
