@@ -4,6 +4,7 @@ import concurrent.futures
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import select
 import shutil
@@ -145,15 +146,26 @@ try:
     # Public-shaped addresses make upstream's PublicInternet routing domain usable
     # without changing its address classification. Docker --internal forbids egress.
     docker('network', 'create', '--internal', '--subnet', '11.42.0.0/24', NAME)
-    # Obtain the bootstrap record through upstream itself, retaining each node's
-    # generated state for its subsequent real server process.
+    # Obtain the bootstrap payload through upstream itself, retaining each node's
+    # generated state for its subsequent real server process. Each node prints its
+    # node line; the two lines become one payload, unsigned because every node here
+    # has bootstrap_keys: [].
+    lines = []
     for index in (2, 3):
         output = docker(*args(index), '-i', '--rm', NAME, 'veilid-server',
-                        '--config-file', '/config/server.json', '--dump-txt-record', input='\n', timeout=60).stdout
+                        '--config-file', '/config/server.json', '--dump-bootstrap-records',
+                        '--bootstrap-hostname', f'11.42.0.{index}', input='\n', timeout=60).stdout
         NAMES.remove(f'{NAME}-{index}')
-        records = [line.strip() for line in output.splitlines() if line.startswith('0|')]
-        assert records, 'upstream did not generate a bootstrap record'
-        BOOT_RECORDS.extend(records)
+        found = re.findall(r'node\|\S+', output)
+        assert found, 'upstream did not print a bootstrap node line'
+        lines.extend(found)
+    output = docker(*args(2), '-i', '--rm', NAME, 'veilid-server',
+                    '--config-file', '/config/server.json', '--sign-bootstrap-payload',
+                    '--bootstrap-payload-lifetime', 'none', *lines, input='\n', timeout=60).stdout
+    NAMES.remove(f'{NAME}-2')
+    payload = [line.strip() for line in output.splitlines() if line.startswith('2|')]
+    assert payload, 'upstream did not sign a bootstrap payload'
+    BOOT_RECORDS.extend(payload)
     for index in range(2, 10):
         docker(*args(index), '-d', NAME, 'veilid-server', '--config-file', '/config/server.json')
     a, b = Peer(20), Peer(21)

@@ -32,13 +32,13 @@ Follow upstream's `BOOTSTRAP-SETUP.md`: print each server's node line with
 `veilid-server --dump-bootstrap-records`, sign all node lines once with
 `veilid-server --sign-bootstrap-payload`, put the resulting `2|` line into every
 server's `bootstrap_records`, and give clients the signing public key in
-`bootstrap_keys`. A bootstrap named by host name is dialed over WSS or
-WebTransport; this crate builds WSS only, so such a server needs a certificate for
-its name. No custom registry, mailbox, relay or restore database is added.
+`bootstrap_keys`. A bootstrap given as a host name or a bare address is
+dialed over WSS or WebTransport; this crate builds WSS only, so such a server needs
+a certificate for that name or address. No custom registry, mailbox, relay or restore database is added.
 
-The CI network script (`ci/network.py`) still generates 0.5.x records with the
-deprecated option `--dump-txt-record` and has not been run against the held
-revision. Production DNS and key trust still need their own qualification.
+The CI network script (`ci/network.py`) makes an unsigned payload the same way. It
+has not been run against the held revision. Production DNS and key trust still need
+their own qualification.
 
 In CI only, loopback control is enabled to audit the DHTV configuration and zero
 record/subkey/watch inventories on both bootstrap nodes. Six separate ordinary
