@@ -14,7 +14,7 @@ commands = [
   ["cargo", "test", "--locked"],
   ["cargo", "check", "--locked", "--target", "wasm32-unknown-unknown"],
 ]
-cache_tools = [["rustc", "-vV"], ["cargo", "--version"], ["python3", "--version"], ["rustup", "run", "nightly", "rustc", "-vV"], ["rustup", "run", "nightly", "cargo", "llvm-cov", "--version"]]
+cache_tools = [["rustc", "-vV"], ["cargo", "--version"], ["python3", "--version"]]
 
 # The strict coverage gate, started by hand: it fails on the current tree (docs/COVERAGE.md).
 # It joins verify again once it passes.

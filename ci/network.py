@@ -48,7 +48,10 @@ def config(index):
                                    'routing_table': {'bootstrap': boot, 'bootstrap_keys': [], 'bootstrap_records': BOOT_RECORDS},
                                    'protocol': {'udp': {'listen_address': f'{ip}:5150', 'public_address': f'{ip}:5150'},
                                                 'tcp': {'listen_address': f'{ip}:5150', 'public_address': f'{ip}:5150'},
-                                                'ws': {'listen_address': f'{ip}:5150', 'url': f'ws://{ip}:5150/ws'}}}}}
+                                                'ws': {'listen_address': f'{ip}:5150', 'url': f'ws://{ip}:5150/ws'},
+                                                # Otherwise the server also opens WebTransport on 0.0.0.0:5150, which
+                                                # collides with the UDP listener, and its network never starts.
+                                                'webtransport': {'listen': False}}}}}
     (directory / 'server.json').write_text(json.dumps(server))
     return directory
 

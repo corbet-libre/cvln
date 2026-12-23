@@ -36,9 +36,11 @@ server's `bootstrap_records`, and give clients the signing public key in
 dialed over WSS or WebTransport; this crate builds WSS only, so such a server needs
 a certificate for that name or address. No custom registry, mailbox, relay or restore database is added.
 
-The CI network script (`ci/network.py`) makes an unsigned payload the same way. It
-has not been run against the held revision. Production DNS and key trust still need
-their own qualification.
+The CI network script (`ci/network.py`) makes an unsigned payload the same way, but
+it does not work with the held revision: its nodes need a default route, which
+Docker's `--internal` network does not give as far as we know, and in a hand-run
+private network with a route the plain nodes did not join within 90 s (cause not
+found). Production DNS and key trust still need their own qualification.
 
 In CI only, loopback control is enabled to audit the DHTV configuration and zero
 record/subkey/watch inventories on both bootstrap nodes. Six separate ordinary
