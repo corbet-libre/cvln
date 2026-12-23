@@ -16,8 +16,10 @@ crate-type = ["rlib"]
 # Held at this revision: it has the bootstrap signature fix (veilid 9fd1f549) and resolves beside arti.
 # veilid 0.6.0 needs rusqlite 0.43, while arti allows only rusqlite below 0.40.
 # RUSTSEC-2026-0459 (libsqlite3-sys) stays open under this hold.
+# enable-protocol-wss: core refuses to start a node that has bootstraps and can dial none of
+# bootstrap_protocols (by default WSS and WebTransport).
 # Lift (back to branch = "main") when arti allows rusqlite 0.43 or later.
-veilid-core = { git = "https://gitlab.com/veilid/veilid.git", rev = "43422f1dcd85536f0170ec0ba22b8a8fc847bb05", default-features = false, features = ["rt-tokio", "enable-crypto-vld0", "app-lifecycle"] }
+veilid-core = { git = "https://gitlab.com/veilid/veilid.git", rev = "43422f1dcd85536f0170ec0ba22b8a8fc847bb05", default-features = false, features = ["rt-tokio", "enable-crypto-vld0", "enable-protocol-wss", "app-lifecycle"] }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 parking_lot = "0.12"
 flume = { version = "0.12", default-features = false, features = ["async"] }

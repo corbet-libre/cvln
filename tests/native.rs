@@ -46,6 +46,29 @@ async fn actual_core_local_lifecycle_storage_and_refusals() {
     let mut invalid = c.clone();
     invalid.program_name.clear();
     assert!(Node::start(invalid, limits()).await.is_err());
+    // A configuration that names bootstraps must start: core refuses one whose bootstrap
+    // protocols this build cannot dial. Starting does not attach, so nothing is contacted.
+    let named_dir = tempfile::tempdir().unwrap();
+    for bootstrap in [
+        None,
+        Some("bootstrap.example.invalid"),
+        Some("tcp://192.0.2.1:5150"),
+    ] {
+        let mut named = VeilidConfig::new(
+            "native_test",
+            "transport",
+            "org",
+            Some(named_dir.path().to_str().unwrap()),
+            None,
+        );
+        named.protected_store.always_use_insecure_storage = true; // Ephemeral test data only.
+        if let Some(address) = bootstrap {
+            named.network.routing_table.bootstrap = vec![address.to_owned()];
+        }
+        let node = Node::start(named, limits()).await;
+        assert!(node.is_ok(), "bootstrap {bootstrap:?}: {:?}", node.err());
+        node.unwrap().shutdown().await;
+    }
     let node = Node::start(c.clone(), limits()).await.unwrap();
     assert!(matches!(
         Node::start(c.clone(), limits()).await,
